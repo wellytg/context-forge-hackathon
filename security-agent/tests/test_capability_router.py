@@ -26,7 +26,7 @@ def _make_manifest(capabilities: list[str], role: str = "field_tech") -> AgentMa
 
 
 def _route_paths(app: FastAPI) -> set[str]:
-    return {r.path for r in app.routes}
+    return set(app.openapi()["paths"])
 
 
 class TestCapabilityRouterRegistration:
