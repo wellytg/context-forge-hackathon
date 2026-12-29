@@ -12,6 +12,7 @@ even if a manifest is somehow misconfigured, uncapped routes are unreachable.
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -52,6 +53,7 @@ def build_capability_router(
             the updater module so it knows where to atomically replace on update.
     """
     active_caps = set(manifest.capability_set)
+    startup_hooks = []
 
     for capability, module_path in _CAPABILITY_MODULE_MAP.items():
         if capability not in active_caps:
@@ -69,8 +71,21 @@ def build_capability_router(
         if capability == "update_receive" and hasattr(module, "set_active_manifest_path"):
             module.set_active_manifest_path(manifest_path)
 
-        # Register the module's startup hook.
-        app.add_event_handler("startup", module.startup)
+        # Collect the module's startup hook; the lifespan below runs it.
+        startup_hooks.append(module.startup)
+
+    # Starlette 1.x removed add_event_handler(), so run the hooks from the
+    # app's lifespan instead.
+    inner_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(app_: FastAPI):
+        for hook in startup_hooks:
+            await hook()
+        async with inner_lifespan(app_) as state:
+            yield state
+
+    app.router.lifespan_context = lifespan
 
     logger.info(
         "Capability routing complete. Active: %s. Skipped: %s.",
